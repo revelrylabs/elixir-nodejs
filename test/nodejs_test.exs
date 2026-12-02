@@ -26,6 +26,11 @@ defmodule NodeJS.Test do
     test "does not explode" do
       NodeJS.call!({"keyed-functions", "getBytes"}, [128_000])
     end
+
+    test "is returned well within the default timeout" do
+      payload = String.duplicate("a", 20_000_000)
+      assert {:ok, ^payload} = NodeJS.call("default-function-echo", [payload])
+    end
   end
 
   describe "calling default-function-echo" do
@@ -238,6 +243,15 @@ defmodule NodeJS.Test do
   describe "strange characters" do
     test "are transferred properly between js and elixir" do
       assert {:ok, "’"} = NodeJS.call("default-function-echo", ["’"], binary: true)
+    end
+
+    test "are transferred properly without the binary option" do
+      assert {:ok, "’"} = NodeJS.call("default-function-echo", ["’"])
+    end
+
+    test "are transferred properly when split between chunks of the response" do
+      payload = String.duplicate("a", 65_530) <> String.duplicate("’😀", 10)
+      assert {:ok, ^payload} = NodeJS.call("default-function-echo", [payload])
     end
   end
 

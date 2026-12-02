@@ -7,7 +7,7 @@ defmodule NodeJS.Worker do
   # This random looking string makes sure that other things writing to
   # stdout do not interfere with the protocol that we rely on here.
   # All protocol messages start with this string.
-  @prefix ~c"__elixirnodejs__UOSBsDUP6bp9IF5__"
+  @prefix "__elixirnodejs__UOSBsDUP6bp9IF5__"
 
   @moduledoc """
   A genserver that controls the starting of the node service
@@ -52,6 +52,7 @@ defmodule NodeJS.Worker do
       Port.open(
         {:spawn_executable, node},
         [
+          :binary,
           {:line, @read_chunk_size},
           {:env, get_env_vars(module_path)},
           {:args, [node_service_path()]},
@@ -73,25 +74,25 @@ defmodule NodeJS.Worker do
   defp get_response(data, port, expected_uid) do
     receive do
       {^port, {:data, {flag, chunk}}} ->
-        data = data ++ chunk
+        data = [data, chunk]
 
         case flag do
           :noeol ->
             get_response(data, port, expected_uid)
 
           :eol ->
-            case data do
-              @prefix ++ protocol_data ->
+            case IO.iodata_to_binary(data) do
+              @prefix <> protocol_data ->
                 case extract_uid(protocol_data) do
                   {^expected_uid, response_data} ->
                     {:ok, response_data}
 
                   {_stale_uid, _response_data} ->
-                    get_response(~c"", port, expected_uid)
+                    get_response("", port, expected_uid)
                 end
 
               _ ->
-                get_response(~c"", port, expected_uid)
+                get_response("", port, expected_uid)
             end
         end
 
@@ -103,24 +104,15 @@ defmodule NodeJS.Worker do
   # Extracts the UID and response data from protocol data.
   # Protocol format: "uid:json_response"
   defp extract_uid(data) do
-    case Enum.split_while(data, &(&1 != ?:)) do
-      {uid_chars, [?: | rest]} -> {List.to_string(uid_chars), rest}
-      _ -> {"", data}
-    end
-  end
-
-  defp decode_binary(data, binary) do
-    if binary === true do
-      :binary.list_to_bin(data)
-    else
-      data
+    case :binary.split(data, ":") do
+      [uid, rest] -> {uid, rest}
+      [_data] -> {"", data}
     end
   end
 
   @doc false
   def handle_call({module, args, opts}, _from, %{port: port, uid_counter: uid_counter} = state)
       when is_tuple(module) do
-    binary = Keyword.get(opts, :binary)
     esm = Keyword.get(opts, :esm, false)
     uid = Integer.to_string(uid_counter)
     body = Jason.encode!([uid, Tuple.to_list(module), args, esm])
@@ -128,14 +120,9 @@ defmodule NodeJS.Worker do
 
     state = %{state | uid_counter: uid_counter + 1}
 
-    case get_response(~c"", port, uid) do
+    case get_response("", port, uid) do
       {:ok, response} ->
-        decoded_response =
-          response
-          |> decode_binary(binary)
-          |> decode()
-
-        {:reply, decoded_response, state}
+        {:reply, decode(response), state}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -153,6 +140,8 @@ defmodule NodeJS.Worker do
   @doc false
   def handle_info({_pid, {:data, {_flag, msg}}}, state) do
     if debug_mode?() do
+      # A chunk may end in the middle of a multibyte character
+      msg = if String.valid?(msg), do: msg, else: inspect(msg)
       Logger.info("NodeJS: #{msg}")
     end
 
@@ -166,7 +155,6 @@ defmodule NodeJS.Worker do
 
   defp decode(data) do
     data
-    |> to_string()
     |> Jason.decode!()
     |> case do
       [true, success] -> {:ok, success}

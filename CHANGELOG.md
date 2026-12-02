@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+- The `binary` option has no effect anymore: responses are always decoded as UTF-8
+
+### Fixed
+- Reading a response no longer takes time quadratic in its size. The worker now reads the port output as binaries instead of charlists, so multi-megabyte responses no longer time out or use hundreds of megabytes of memory
+- Unicode characters in responses are no longer garbled when the `binary` option is not given
+
 ## [3.2.0]
 
 ### Added
